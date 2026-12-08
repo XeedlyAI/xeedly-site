@@ -138,14 +138,11 @@ export async function createScheduledSubscription(
   startDate: Date,
   metadata?: Record<string, string>,
 ): Promise<Stripe.SubscriptionSchedule> {
-  // `iterations` is a supported API field but TypeScript types in @stripe/stripe
-  // v22 omit it from the phase shape. Using a typed-escape here so the schedule
-  // renews for 12 months before releasing into a standalone subscription.
-  const phase: Stripe.SubscriptionScheduleCreateParams.Phase & {
-    iterations?: number;
-  } = {
+  // The schedule runs 12 months, then releases into a standalone subscription.
+  // (`duration` replaced the old `iterations` field in the API version this SDK pins.)
+  const phase: Stripe.SubscriptionScheduleCreateParams.Phase = {
     items: [{ price: priceId, quantity: 1 }],
-    iterations: 12,
+    duration: { interval: "month", interval_count: 12 },
   };
   return getStripe().subscriptionSchedules.create({
     customer: customerId,
@@ -167,6 +164,7 @@ export async function createStripeInvoiceWithSOW(
   }>,
   memo: string,
   dueDate?: Date,
+  metadata?: Record<string, string>,
 ): Promise<{ stripe_invoice_id: string; hosted_invoice_url: string }> {
   const client = getStripe();
 
@@ -179,7 +177,8 @@ export async function createStripeInvoiceWithSOW(
       : undefined,
     footer:
       "Questions? Reply to this email or contact shad@xeedly.com",
-    metadata: { source: "invoice_system" },
+    // deal_id / invoice_number let the webhook mark the invoice and deal paid.
+    metadata: { ...(metadata ?? {}), source: "invoice_system" },
     payment_settings: {
       payment_method_types: ["card"],
     },
@@ -201,6 +200,37 @@ export async function createStripeInvoiceWithSOW(
     stripe_invoice_id: finalized.id!,
     hosted_invoice_url: finalized.hosted_invoice_url || "",
   };
+}
+
+/**
+ * Monthly subscription that starts on a future date and is collected by
+ * invoice: Stripe emails the customer a payable invoice each month, so no
+ * saved card is needed. Used for the monthly fee on custom invoices.
+ */
+export async function createInvoicedMonthlySubscription(
+  customerId: string,
+  amount: number, // cents
+  description: string,
+  startDate: Date,
+  metadata: Record<string, string>,
+): Promise<Stripe.SubscriptionSchedule> {
+  const price = await createRecurringPrice(amount, description);
+  // One month, then the schedule releases into an ordinary month-to-month
+  // subscription that keeps invoicing until it is cancelled.
+  const phase: Stripe.SubscriptionScheduleCreateParams.Phase = {
+    items: [{ price: price.id, quantity: 1 }],
+    duration: { interval: "month", interval_count: 1 },
+    collection_method: "send_invoice",
+    invoice_settings: { days_until_due: 7 },
+    metadata, // copied onto the subscription so the webhook can find the deal
+  };
+  return getStripe().subscriptionSchedules.create({
+    customer: customerId,
+    start_date: Math.floor(startDate.getTime() / 1000),
+    end_behavior: "release",
+    phases: [phase],
+    metadata,
+  });
 }
 
 /** Create a subscription that starts immediately. */

@@ -3,6 +3,7 @@ import type Stripe from "stripe";
 import {
   stripe,
   createRecurringPrice,
+  createInvoicedMonthlySubscription,
   createScheduledSubscription,
   createSubscription,
 } from "@/lib/stripe";
@@ -153,7 +154,86 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
   );
 }
 
+/**
+ * Invoices sent from /admin/close (source: invoice_system). Marks the invoice
+ * record paid and moves the deal off "closed". The row is found by Stripe
+ * invoice id, so invoices created before deal_id was attached still resolve.
+ * The deal never goes to "upfront_paid": the cron bills a 50% go-live invoice
+ * for deals in that status, which these deals do not have.
+ */
+async function handleSowInvoicePaid(invoice: Stripe.Invoice) {
+  if (!invoice.id) return;
+
+  const { data: record } = await supabaseAdmin
+    .from("invoices")
+    .update({ status: "paid", updated_at: new Date().toISOString() })
+    .eq("stripe_invoice_id", invoice.id)
+    .select("invoice_number, deal_id")
+    .maybeSingle();
+
+  const dealId = record?.deal_id ?? invoice.metadata?.deal_id;
+  if (!dealId) return;
+
+  const { data: deal } = await supabaseAdmin
+    .from("deals")
+    .select("*, customers(*)")
+    .eq("id", dealId)
+    .single();
+  if (!deal) return;
+
+  if (deal.status === "closed") {
+    await supabaseAdmin
+      .from("deals")
+      .update({
+        status: deal.monthly_amount ? "in_progress" : "completed",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", dealId);
+  }
+
+  // Custom invoice with a monthly fee: start the monthly billing 30 days out.
+  // Guarded on the stored ids so a redelivered event cannot create a second one.
+  const stripeCustomerId = deal.customers?.stripe_customer_id;
+  if (
+    invoice.metadata?.monthly_autostart === "true" &&
+    deal.monthly_amount &&
+    stripeCustomerId &&
+    !deal.stripe_subscription_schedule_id &&
+    !deal.stripe_subscription_id
+  ) {
+    const label = invoice.metadata?.monthly_label || "Hosting and maintenance";
+    const start = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    const schedule = await createInvoicedMonthlySubscription(
+      stripeCustomerId,
+      deal.monthly_amount,
+      `${label} — ${deal.customers?.company || deal.customers?.name || "monthly"}`,
+      start,
+      { deal_id: dealId, source: "invoice_system" },
+    );
+    await supabaseAdmin
+      .from("deals")
+      .update({
+        stripe_subscription_schedule_id: schedule.id,
+        maintenance_start_date: start.toISOString().slice(0, 10),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", dealId);
+  }
+
+  const amount = `$${((invoice.amount_paid ?? 0) / 100).toLocaleString("en-US")}`;
+  await notifyPaymentReceived(
+    deal.customers?.name ?? "Unknown",
+    `${deal.deal_type} (${record?.invoice_number ?? invoice.id})`,
+    amount,
+  );
+}
+
 async function handleInvoicePaid(invoice: Stripe.Invoice) {
+  if (invoice.metadata?.source === "invoice_system") {
+    await handleSowInvoicePaid(invoice);
+    return;
+  }
+
   const dealId = invoice.metadata?.deal_id;
   const paymentStage = invoice.metadata?.payment_stage;
   if (!dealId) return;

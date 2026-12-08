@@ -32,6 +32,8 @@ interface Body {
   terms: string;
   notes?: string;
   due_days?: number;
+  one_off?: boolean; // custom invoice: neutral copy, optional custom monthly fee
+  monthly_label?: string; // custom invoice: what the monthly fee is for
 }
 
 export async function POST(request: NextRequest) {
@@ -54,6 +56,14 @@ export async function POST(request: NextRequest) {
       { status: 400 },
     );
   }
+
+  // Custom invoice (or any invoice with no monthly service): neutral PDF + email copy.
+  const oneOff = body.one_off === true || !service_amount;
+  // A custom invoice with a monthly fee starts that billing when it is paid.
+  const customMonthly = body.one_off === true && service_amount > 0;
+  const monthlyLabel = customMonthly
+    ? body.monthly_label?.trim() || "Hosting and maintenance"
+    : undefined;
 
   if (!body.line_items?.length) {
     return NextResponse.json(
@@ -112,7 +122,7 @@ export async function POST(request: NextRequest) {
         total_amount: build_amount,
         upfront_amount: build_amount,
         golive_amount: null,
-        monthly_amount: service_amount,
+        monthly_amount: service_amount || null,
         status: "closed",
         notes: body.notes ?? null,
       })
@@ -136,11 +146,23 @@ export async function POST(request: NextRequest) {
             amount: item.amount,
           }));
 
+    if (!stripeLineItems.length) {
+      throw new Error("Invoice has no priced line items — nothing to bill");
+    }
+
     const { stripe_invoice_id, hosted_invoice_url } =
       await createStripeInvoiceWithSOW(
         stripeCustomer.id,
         stripeLineItems,
         `${invoiceNumber} — ${customer.name}`,
+        undefined,
+        {
+          deal_id: deal.id,
+          invoice_number: invoiceNumber,
+          ...(monthlyLabel
+            ? { monthly_autostart: "true", monthly_label: monthlyLabel }
+            : {}),
+        },
       );
 
     // ------------------------------------------------------------------
@@ -172,7 +194,9 @@ export async function POST(request: NextRequest) {
       buildTotal: build_amount,
       dueNow: body.due_now_amount || undefined,
       dueAtDelivery: body.due_now_amount ? (build_amount - body.due_now_amount) : undefined,
-      serviceMonthly: service_amount,
+      serviceMonthly: service_amount || 0,
+      oneOff,
+      monthlyLabel,
       terms: body.terms,
       stripeInvoiceUrl: hosted_invoice_url,
       venmoHandle: process.env.VENMO_HANDLE || "@xeedly",
@@ -213,7 +237,7 @@ export async function POST(request: NextRequest) {
       full_service_included: body.full_service_included,
       line_items: body.line_items,
       build_total: build_amount,
-      service_monthly: service_amount,
+      service_monthly: service_amount || 0,
       comparable_value: body.comparable_value ?? null,
       terms: body.terms,
       stripe_invoice_id,
@@ -233,6 +257,8 @@ export async function POST(request: NextRequest) {
       serviceAmount: service_amount,
       comparableValue: body.comparable_value,
       venmoHandle: process.env.VENMO_HANDLE || "@xeedly",
+      oneOff,
+      monthlyLabel,
     });
 
     const emailSent = await sendInvoiceEmail(
@@ -240,6 +266,7 @@ export async function POST(request: NextRequest) {
       invoiceNumber,
       emailHtml,
       pdfBuffer,
+      oneOff ? `XeedlyAI Invoice ${invoiceNumber}` : undefined,
     );
 
     // ------------------------------------------------------------------
