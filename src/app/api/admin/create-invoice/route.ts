@@ -32,7 +32,8 @@ interface Body {
   terms: string;
   notes?: string;
   due_days?: number;
-  one_off?: boolean; // one-off invoice: no monthly service
+  one_off?: boolean; // custom invoice: neutral copy, optional custom monthly fee
+  monthly_label?: string; // custom invoice: what the monthly fee is for
 }
 
 export async function POST(request: NextRequest) {
@@ -56,8 +57,13 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // One-off invoice: no monthly service. Neutral PDF + email copy.
+  // Custom invoice (or any invoice with no monthly service): neutral PDF + email copy.
   const oneOff = body.one_off === true || !service_amount;
+  // A custom invoice with a monthly fee starts that billing when it is paid.
+  const customMonthly = body.one_off === true && service_amount > 0;
+  const monthlyLabel = customMonthly
+    ? body.monthly_label?.trim() || "Hosting and maintenance"
+    : undefined;
 
   if (!body.line_items?.length) {
     return NextResponse.json(
@@ -150,7 +156,13 @@ export async function POST(request: NextRequest) {
         stripeLineItems,
         `${invoiceNumber} — ${customer.name}`,
         undefined,
-        { deal_id: deal.id, invoice_number: invoiceNumber },
+        {
+          deal_id: deal.id,
+          invoice_number: invoiceNumber,
+          ...(monthlyLabel
+            ? { monthly_autostart: "true", monthly_label: monthlyLabel }
+            : {}),
+        },
       );
 
     // ------------------------------------------------------------------
@@ -184,6 +196,7 @@ export async function POST(request: NextRequest) {
       dueAtDelivery: body.due_now_amount ? (build_amount - body.due_now_amount) : undefined,
       serviceMonthly: service_amount || 0,
       oneOff,
+      monthlyLabel,
       terms: body.terms,
       stripeInvoiceUrl: hosted_invoice_url,
       venmoHandle: process.env.VENMO_HANDLE || "@xeedly",
@@ -245,6 +258,7 @@ export async function POST(request: NextRequest) {
       comparableValue: body.comparable_value,
       venmoHandle: process.env.VENMO_HANDLE || "@xeedly",
       oneOff,
+      monthlyLabel,
     });
 
     const emailSent = await sendInvoiceEmail(

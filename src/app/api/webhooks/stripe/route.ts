@@ -3,6 +3,7 @@ import type Stripe from "stripe";
 import {
   stripe,
   createRecurringPrice,
+  createInvoicedMonthlySubscription,
   createScheduledSubscription,
   createSubscription,
 } from "@/lib/stripe";
@@ -185,6 +186,35 @@ async function handleSowInvoicePaid(invoice: Stripe.Invoice) {
       .from("deals")
       .update({
         status: deal.monthly_amount ? "in_progress" : "completed",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", dealId);
+  }
+
+  // Custom invoice with a monthly fee: start the monthly billing 30 days out.
+  // Guarded on the stored ids so a redelivered event cannot create a second one.
+  const stripeCustomerId = deal.customers?.stripe_customer_id;
+  if (
+    invoice.metadata?.monthly_autostart === "true" &&
+    deal.monthly_amount &&
+    stripeCustomerId &&
+    !deal.stripe_subscription_schedule_id &&
+    !deal.stripe_subscription_id
+  ) {
+    const label = invoice.metadata?.monthly_label || "Hosting and maintenance";
+    const start = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    const schedule = await createInvoicedMonthlySubscription(
+      stripeCustomerId,
+      deal.monthly_amount,
+      `${label} — ${deal.customers?.company || deal.customers?.name || "monthly"}`,
+      start,
+      { deal_id: dealId, source: "invoice_system" },
+    );
+    await supabaseAdmin
+      .from("deals")
+      .update({
+        stripe_subscription_schedule_id: schedule.id,
+        maintenance_start_date: start.toISOString().slice(0, 10),
         updated_at: new Date().toISOString(),
       })
       .eq("id", dealId);

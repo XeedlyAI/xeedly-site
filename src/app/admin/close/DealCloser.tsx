@@ -21,7 +21,7 @@ type BuildTier = {
   minTotal?: number;
   maxTotal?: number;
   includesPlatform?: boolean; // combo deal
-  oneOff?: boolean; // one-off invoice: no monthly service, free-form line items
+  oneOff?: boolean; // custom invoice: free-form line items, optional custom monthly fee
 };
 
 const BUILD_TIERS: BuildTier[] = [
@@ -129,7 +129,7 @@ const BUILD_TIERS: BuildTier[] = [
   {
     id: "custom_invoice",
     name: "Custom Invoice",
-    sub: "one-off · enter amount · no monthly service",
+    sub: "enter amount · optional monthly fee",
     accent: "#38b6ff",
     accentTint: "rgba(56,182,255,0.1)",
     minTotal: 100,
@@ -234,8 +234,17 @@ function defaultTerms(serviceAmount: string, splitPayment?: { dueNow: number; du
   return `Build fee is due upon receipt and triggers the start of your project. Monthly service fee of ${serviceAmount}/mo begins 30 days from the date build payment is received. A 6-month minimum commitment applies at promotional pricing, after which billing continues month-to-month with 30 days written notice to cancel. Client owns all code and site assets upon payment in full. Payment constitutes acceptance of this scope of work.`;
 }
 
-const ONE_OFF_TERMS =
-  "Payment is due upon receipt. Payment constitutes acceptance of the work described in this invoice. This is a one-time charge; no recurring service is included.";
+const DEFAULT_MONTHLY_LABEL = "Hosting and maintenance";
+
+function customInvoiceTerms(monthlyCents: number, monthlyLabel: string): string {
+  const base =
+    "Payment is due upon receipt. Payment constitutes acceptance of the work described in this invoice.";
+  if (!monthlyCents) {
+    return `${base} This is a one-time charge; no recurring service is included.`;
+  }
+  const monthly = `$${(monthlyCents / 100).toLocaleString("en-US")}`;
+  return `${base} ${monthlyLabel} is billed at ${monthly}/mo, invoiced monthly beginning 30 days from the date this payment is received, and continues month-to-month.`;
+}
 
 let _itemId = 0;
 function nextId(): string {
@@ -276,6 +285,8 @@ export function DealCloser({
   // Step 1
   const [buildTier, setBuildTier] = useState<BuildTier | null>(null);
   const [customTotal, setCustomTotal] = useState("");
+  const [customMonthly, setCustomMonthly] = useState("");
+  const [monthlyLabel, setMonthlyLabel] = useState(DEFAULT_MONTHLY_LABEL);
   const [fullServiceIncluded, setFullServiceIncluded] = useState(true);
   const [splitPayment, setSplitPayment] = useState(false);
   const [dueNowDollars, setDueNowDollars] = useState("");
@@ -331,6 +342,13 @@ export function DealCloser({
 
   const isPlatformDeal = buildTier?.id === "platform_build" || buildTier?.id === "website_platform_combo";
   const isOneOff = !!buildTier?.oneOff;
+  // Custom invoices carry their own (optional) monthly fee instead of a service tier.
+  const customMonthlyCents = useMemo(() => {
+    const n = parseFloat(customMonthly);
+    return isOneOff && Number.isFinite(n) && n > 0 ? Math.round(n * 100) : 0;
+  }, [isOneOff, customMonthly]);
+  const monthlyCents = isOneOff ? customMonthlyCents : serviceTier.monthlyCents;
+  const monthlyLabelClean = monthlyLabel.trim() || DEFAULT_MONTHLY_LABEL;
 
   // ------------------------------------------------------------------
   // Validation
@@ -348,20 +366,25 @@ export function DealCloser({
     if (sowInitialized) return;
 
     if (isOneOff) {
-      // One-off invoice: a single free-form priced line, neutral terms, no
-      // monthly service and no comparable-value banner.
-      setLineItems(
-        withIds([
-          {
-            section: "build",
-            description: "",
-            quantity: 1,
-            unit_price: buildAmountCents,
-            amount: buildAmountCents,
-          },
-        ]),
-      );
-      setTerms(ONE_OFF_TERMS);
+      // Custom invoice: a single free-form priced line, neutral terms, no
+      // comparable-value banner. With a monthly fee, list what it covers.
+      const items: Omit<LineItem, "id">[] = [
+        {
+          section: "build",
+          description: "",
+          quantity: 1,
+          unit_price: buildAmountCents,
+          amount: buildAmountCents,
+        },
+      ];
+      if (customMonthlyCents > 0) {
+        items.push(
+          { section: "service", description: "Website hosting", quantity: 1, unit_price: 0, amount: 0 },
+          { section: "service", description: "Maintenance — updates, fixes and security patches", quantity: 1, unit_price: 0, amount: 0 },
+        );
+      }
+      setLineItems(withIds(items));
+      setTerms(customInvoiceTerms(customMonthlyCents, monthlyLabelClean));
       setComparableValue("");
       setSowInitialized(true);
       return;
@@ -454,7 +477,7 @@ export function DealCloser({
       setTerms(defaultTerms(serviceDollars));
     }
     setSowInitialized(true);
-  }, [sowInitialized, isOneOff, fullServiceIncluded, buildAmountCents, buildTier, serviceTier, splitPayment, dueNowCents, dueAtDeliveryCents]);
+  }, [sowInitialized, isOneOff, customMonthlyCents, monthlyLabelClean, fullServiceIncluded, buildAmountCents, buildTier, serviceTier, splitPayment, dueNowCents, dueAtDeliveryCents]);
 
   // ------------------------------------------------------------------
   // SOW line item management
@@ -519,10 +542,11 @@ export function DealCloser({
             phone: customer.phone.trim() || undefined,
           },
           build_tier: buildTier.id,
-          service_tier: isOneOff ? "none" : serviceTier.key,
+          service_tier: isOneOff ? (customMonthlyCents ? "custom_monthly" : "none") : serviceTier.key,
           build_amount: isOneOff ? oneOffTotal : buildAmountCents,
           due_now_amount: splitPayment && !isOneOff ? dueNowCents : undefined,
-          service_amount: isOneOff ? 0 : serviceTier.monthlyCents,
+          service_amount: monthlyCents,
+          monthly_label: isOneOff && customMonthlyCents ? monthlyLabelClean : undefined,
           full_service_included: isOneOff ? false : fullServiceIncluded,
           one_off: isOneOff,
           line_items: lineItems.map(({ id: _id, ...rest }) => rest),
@@ -551,6 +575,8 @@ export function DealCloser({
     setStep(1);
     setBuildTier(null);
     setCustomTotal("");
+    setCustomMonthly("");
+    setMonthlyLabel(DEFAULT_MONTHLY_LABEL);
     setFullServiceIncluded(true);
     setSplitPayment(false);
     setDueNowDollars("");
@@ -653,9 +679,39 @@ export function DealCloser({
               )}
 
               {isOneOff && (
-                <div className="mt-3 font-mono text-[10px] text-[#64748b] px-1">
-                  One-off invoice: no monthly service. You write the line items in the scope step; the total billed is the sum of those lines.
-                </div>
+                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mt-3 space-y-3">
+                  <div className="font-mono text-[10px] text-[#64748b] px-1">
+                    The amount above is the one-time charge. You write its line items in the scope step; the total billed now is the sum of those lines.
+                  </div>
+                  <InputField
+                    label="Monthly fee (optional — leave blank for a one-off invoice)"
+                    type="number"
+                    inputMode="decimal"
+                    placeholder="e.g. 99"
+                    value={customMonthly}
+                    onChange={(v) => {
+                      setCustomMonthly(v);
+                      setSowInitialized(false);
+                    }}
+                    prefix="$"
+                  />
+                  {customMonthlyCents > 0 && (
+                    <>
+                      <InputField
+                        label="Monthly fee label"
+                        value={monthlyLabel}
+                        onChange={(v) => {
+                          setMonthlyLabel(v);
+                          setSowInitialized(false);
+                        }}
+                        placeholder={DEFAULT_MONTHLY_LABEL}
+                      />
+                      <div className="font-mono text-[10px] text-[#64748b] px-1">
+                        Not charged on this invoice. When the invoice is paid, Stripe starts emailing a monthly invoice for this amount, the first one 30 days after payment.
+                      </div>
+                    </>
+                  )}
+                </motion.div>
               )}
 
               {/* Full Service Toggle */}
@@ -909,17 +965,20 @@ export function DealCloser({
                 />
               )}
 
-              {/* Service items + comparable value (not on one-off invoices) */}
+              {/* Service items (custom invoices: only when there is a monthly fee) */}
+              {(!isOneOff || customMonthlyCents > 0) && (
+                <SowSection
+                  title={isOneOff ? `${monthlyLabelClean} — included in the monthly fee` : "Ongoing Service Deliverables — Site + Platform"}
+                  items={serviceItems}
+                  onUpdate={updateLineItem}
+                  onRemove={removeLineItem}
+                  onAdd={() => addLineItem("service")}
+                />
+              )}
+
+              {/* Comparable value (not on custom invoices) */}
               {!isOneOff && (
                 <>
-                  <SowSection
-                    title="Ongoing Service Deliverables — Site + Platform"
-                    items={serviceItems}
-                    onUpdate={updateLineItem}
-                    onRemove={removeLineItem}
-                    onAdd={() => addLineItem("service")}
-                  />
-
                   <div className="mt-6">
                     <InputField
                       label="Comparable Value Statement (optional)"
@@ -1103,10 +1162,12 @@ export function DealCloser({
                   )}
 
                   {/* Monthly service note */}
-                  {!isOneOff && (
+                  {monthlyCents > 0 && (
                     <div className="flex px-3 py-2.5 border-t border-white/5">
-                      <div className="flex-1 text-[10px] text-[#94a3b8]">Monthly service (begins 30 days after first payment)</div>
-                      <div className="w-20 font-mono text-[10px] font-semibold text-[#38b6ff] text-right">{fmtCents(serviceTier.monthlyCents)}/mo</div>
+                      <div className="flex-1 text-[10px] text-[#94a3b8]">
+                        {isOneOff ? `${monthlyLabelClean} — monthly (begins 30 days after payment)` : "Monthly service (begins 30 days after first payment)"}
+                      </div>
+                      <div className="w-20 font-mono text-[10px] font-semibold text-[#38b6ff] text-right">{fmtCents(monthlyCents)}/mo</div>
                     </div>
                   )}
                 </div>
@@ -1115,7 +1176,7 @@ export function DealCloser({
                 {serviceItems.length > 0 && (
                   <div className="px-6 pb-4">
                     <div className="font-mono text-[8px] font-bold text-[#38b6ff] uppercase tracking-[0.1em] mb-2">
-                      Ongoing Service Deliverables{platformItems.length > 0 ? " — Site + Platform" : ""} — included at {serviceTier.price}
+                      Ongoing Service Deliverables{platformItems.length > 0 ? " — Site + Platform" : ""} — included at {isOneOff ? `${fmtCents(monthlyCents)}/mo` : serviceTier.price}
                     </div>
                     <div className="space-y-1">
                       {serviceItems.map((item) => (

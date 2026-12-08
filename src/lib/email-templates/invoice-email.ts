@@ -8,7 +8,8 @@ type InvoiceEmailData = {
   serviceAmount: number; // cents
   comparableValue?: string;
   venmoHandle: string;
-  oneOff?: boolean; // one-off invoice: no project-kickoff or monthly-service copy
+  oneOff?: boolean; // custom invoice: no project-kickoff copy
+  monthlyLabel?: string; // custom invoice: what the monthly fee is for
 };
 
 export function buildInvoiceEmailHtml(data: InvoiceEmailData): string {
@@ -25,8 +26,15 @@ export function buildInvoiceEmailHtml(data: InvoiceEmailData): string {
     ? "Your invoice is attached. The details of the work are in the PDF."
     : "Your invoice is attached and ready. We're excited to get started on your project.";
 
+  const customMonthlyLine =
+    data.oneOff && data.serviceAmount > 0
+      ? `<p style="font-size:14px;line-height:1.7;color:#334155;">
+      ${escapeHtml(data.monthlyLabel || "Monthly service")} is ${serviceDollars}/mo. It is not part of this invoice: a separate monthly invoice starts 30 days after this payment is received.
+    </p>`
+      : "";
+
   const closingBlock = data.oneOff
-    ? `<p style="font-size:14px;line-height:1.7;color:#334155;">
+    ? `${customMonthlyLine}<p style="font-size:14px;line-height:1.7;color:#334155;">
       Questions at any time — just reply to this email.
     </p>`
     : `<p style="font-size:14px;line-height:1.7;color:#334155;">

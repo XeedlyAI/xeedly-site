@@ -333,7 +333,8 @@ export type InvoiceData = {
   dueNow?: number; // cents — if split payment
   dueAtDelivery?: number; // cents — remainder due later
   serviceMonthly: number; // cents — 0 on a one-off invoice
-  oneOff?: boolean; // one-off invoice: neutral labels, no monthly or partnership copy
+  oneOff?: boolean; // custom invoice: neutral labels, no partnership copy
+  monthlyLabel?: string; // custom invoice: what the monthly fee is for
   terms: string;
   stripeInvoiceUrl: string;
   venmoHandle: string;
@@ -540,7 +541,9 @@ function InvoiceDocument({ data }: { data: InvoiceData }) {
         {data.serviceMonthly > 0 && (
           <View style={{ flexDirection: "row", paddingVertical: 6, paddingHorizontal: 8, marginTop: 4 }}>
             <Text style={{ fontSize: 8, color: C.gray500, flex: 1 }}>
-              Monthly service (begins 30 days after first payment)
+              {data.monthlyLabel
+                ? `${data.monthlyLabel} — monthly (begins 30 days after payment)`
+                : "Monthly service (begins 30 days after first payment)"}
             </Text>
             <Text style={{ fontFamily: "JetBrains Mono", fontSize: 8, fontWeight: 700, color: C.accent }}>
               {formatCents(data.serviceMonthly)}/mo
@@ -552,7 +555,9 @@ function InvoiceDocument({ data }: { data: InvoiceData }) {
         {serviceItems.length > 0 && (
           <View style={{ marginTop: 10, paddingHorizontal: 8 }}>
             <Text style={[s.sectionRowText, { marginBottom: 6 }]}>
-              Ongoing Service Deliverables{hasPlatform ? " — Site + Platform" : ""} — Included
+              {data.monthlyLabel
+                ? `${data.monthlyLabel} — Included Monthly`
+                : `Ongoing Service Deliverables${hasPlatform ? " — Site + Platform" : ""} — Included`}
             </Text>
             {serviceItems.map((item, i) => (
               <View key={`s-${i}`} style={{ flexDirection: "row", marginBottom: 3, paddingLeft: 4 }}>

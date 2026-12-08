@@ -310,11 +310,13 @@ The preview should visually match the PDF layout so the admin sees exactly what 
 7. Click "Send Invoice"
 8. Client receives branded email with PDF + payment link
 
-### Sending a One-Off Invoice (no monthly service)
-1. Go to `/admin/close` and pick **Custom Invoice**, then enter the amount
-2. The service-tier step is skipped; enter customer info
-3. Write the line items (description, quantity, unit price). The total billed is the sum of the lines
-4. Preview and send. The PDF and email carry no monthly-service or project-kickoff copy
+### Sending a Custom Invoice (one-time charge, optional monthly fee)
+1. Go to `/admin/close` and pick **Custom Invoice**, then enter the one-time amount
+2. Optional: enter a monthly fee and its label (default "Hosting and maintenance"). Leave it blank for a one-off invoice
+3. The service-tier step is skipped; enter customer info
+4. Write the line items (description, quantity, unit price). The total billed now is the sum of the lines
+5. Preview and send. The PDF and email carry no project-kickoff copy; the monthly fee is shown as starting 30 days after payment
+6. When the invoice is paid, the webhook creates a Stripe subscription for the monthly fee, starting 30 days later and collected by emailed invoice (no saved card needed). Stripe must be set to email finalized invoices to customers (Settings > Billing > Subscriptions and emails)
 
 ### When Client Pays
 - Stripe webhook fires `invoice.paid`
