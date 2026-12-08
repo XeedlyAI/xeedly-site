@@ -217,25 +217,50 @@ export async function sendVendorPromoLink(
   };
 }
 
-/** Notify Shad when a payment comes in. */
+/**
+ * Notify Shad when a payment comes in: email always (ADMIN_NOTIFY_EMAIL,
+ * default shad@xeedly.com), SMS too when TWILIO_ADMIN_NOTIFY_NUMBER is set.
+ * `note` carries anything that needs a follow-up, e.g. monthly billing status.
+ * Never throws: a failed notification must not fail the webhook.
+ */
 export async function notifyPaymentReceived(
   customerName: string,
   productName: string,
   amount: string,
+  note?: string,
 ): Promise<void> {
+  const adminEmail = process.env.ADMIN_NOTIFY_EMAIL || "shad@xeedly.com";
   const adminPhone = process.env.TWILIO_ADMIN_NOTIFY_NUMBER;
-  if (adminPhone) {
-    await sendSMS(
-      adminPhone,
-      `💰 Payment received: ${amount} from ${customerName} — ${productName}`,
-    );
-  }
+  const summary = `Payment received: ${amount} from ${customerName} — ${productName}`;
+  const noteHtml = note
+    ? `<p style="color:#334155;">${escapeHtml(note)}</p>`
+    : "";
+
+  const results = await Promise.allSettled([
+    sendEmail(
+      adminEmail,
+      `Payment received: ${amount} from ${customerName}`,
+      `<div style="font-family:-apple-system,Segoe UI,Inter,sans-serif;font-size:15px;line-height:1.6;color:#0f172a;">
+        <p><strong>${escapeHtml(amount)}</strong> received from <strong>${escapeHtml(customerName)}</strong>.</p>
+        <p style="color:#334155;">${escapeHtml(productName)}</p>
+        ${noteHtml}
+        <p style="font-size:12px;color:#64748b;">Sent by the xeedly.com payment webhook.</p>
+      </div>`,
+    ),
+    adminPhone
+      ? sendSMS(adminPhone, `💰 ${summary}${note ? ` · ${note}` : ""}`)
+      : Promise.resolve(false),
+  ]);
+
   console.log(
     JSON.stringify({
       event: "payment_notification",
       customer: customerName,
       product: productName,
       amount,
+      note: note ?? null,
+      email_sent: results[0].status === "fulfilled" && results[0].value === true,
+      sms_sent: results[1].status === "fulfilled" && results[1].value === true,
       timestamp: new Date().toISOString(),
     }),
   );
