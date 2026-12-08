@@ -1,9 +1,12 @@
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
+import { ADMIN_COOKIE, verifyAdminSessionToken } from "@/lib/admin-session";
 
 /** Shared cookie name + max-age for the admin session. */
-export const ADMIN_COOKIE = "xeedly_admin";
-export const ADMIN_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24; // 24 hours
+export {
+  ADMIN_COOKIE,
+  ADMIN_COOKIE_MAX_AGE_SECONDS,
+} from "@/lib/admin-session";
 
 /** True when the ADMIN_EMAILS env var lists this email (case-insensitive). */
 export function isAdminEmail(email: string | undefined | null): boolean {
@@ -18,7 +21,7 @@ export function isAdminEmail(email: string | undefined | null): boolean {
 /** Server-side check for protected pages (App Router layouts / server components). */
 export async function hasAdminCookie(): Promise<boolean> {
   const store = await cookies();
-  return store.get(ADMIN_COOKIE)?.value === "1";
+  return verifyAdminSessionToken(store.get(ADMIN_COOKIE)?.value);
 }
 
 /**
@@ -38,12 +41,14 @@ export function verifyAdminPin(input: string): boolean {
 
 /**
  * Gate an API route. Returns NextResponse on rejection (401), or null on pass.
- * Accepts either the admin cookie OR an `X-Admin-Pin` header (useful for curl).
+ * Accepts either a signed admin session cookie OR an `X-Admin-Pin` header (useful for curl).
  */
 export async function requireAdmin(
   request: NextRequest,
 ): Promise<NextResponse | null> {
-  const cookieValid = request.cookies.get(ADMIN_COOKIE)?.value === "1";
+  const cookieValid = await verifyAdminSessionToken(
+    request.cookies.get(ADMIN_COOKIE)?.value,
+  );
   if (cookieValid) return null;
 
   const headerPin = request.headers.get("x-admin-pin");
