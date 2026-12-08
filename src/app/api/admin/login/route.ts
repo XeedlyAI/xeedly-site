@@ -4,6 +4,7 @@ import {
   ADMIN_COOKIE_MAX_AGE_SECONDS,
   verifyAdminPin,
 } from "@/lib/admin-auth";
+import { createAdminSessionToken } from "@/lib/admin-session";
 import { rateLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
@@ -35,7 +36,7 @@ export async function POST(request: NextRequest) {
   }
 
   const response = NextResponse.json({ success: true });
-  response.cookies.set(ADMIN_COOKIE, "1", {
+  response.cookies.set(ADMIN_COOKIE, await createAdminSessionToken(), {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
