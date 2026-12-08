@@ -193,6 +193,9 @@ async function handleSowInvoicePaid(invoice: Stripe.Invoice) {
 
   // Custom invoice with a monthly fee: start the monthly billing 30 days out.
   // Guarded on the stored ids so a redelivered event cannot create a second one.
+  // A failure here must not swallow the payment notification, so it is caught
+  // and reported in that notification instead.
+  let monthlyNote: string | undefined;
   const stripeCustomerId = deal.customers?.stripe_customer_id;
   if (
     invoice.metadata?.monthly_autostart === "true" &&
@@ -203,21 +206,30 @@ async function handleSowInvoicePaid(invoice: Stripe.Invoice) {
   ) {
     const label = invoice.metadata?.monthly_label || "Hosting and maintenance";
     const start = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-    const schedule = await createInvoicedMonthlySubscription(
-      stripeCustomerId,
-      deal.monthly_amount,
-      `${label} — ${deal.customers?.company || deal.customers?.name || "monthly"}`,
-      start,
-      { deal_id: dealId, source: "invoice_system" },
-    );
-    await supabaseAdmin
-      .from("deals")
-      .update({
-        stripe_subscription_schedule_id: schedule.id,
-        maintenance_start_date: start.toISOString().slice(0, 10),
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", dealId);
+    const startDay = start.toISOString().slice(0, 10);
+    const monthly = `$${(deal.monthly_amount / 100).toLocaleString("en-US")}/mo`;
+    try {
+      const schedule = await createInvoicedMonthlySubscription(
+        stripeCustomerId,
+        deal.monthly_amount,
+        `${label} — ${deal.customers?.company || deal.customers?.name || "monthly"}`,
+        start,
+        { deal_id: dealId, source: "invoice_system" },
+      );
+      await supabaseAdmin
+        .from("deals")
+        .update({
+          stripe_subscription_schedule_id: schedule.id,
+          maintenance_start_date: startDay,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", dealId);
+      monthlyNote = `${label} at ${monthly} is scheduled; the first monthly invoice goes out ${startDay}.`;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "unknown error";
+      console.error("Monthly billing setup failed:", err);
+      monthlyNote = `ACTION NEEDED: ${label} at ${monthly} was NOT scheduled in Stripe (${msg}). Set it up by hand.`;
+    }
   }
 
   const amount = `$${((invoice.amount_paid ?? 0) / 100).toLocaleString("en-US")}`;
@@ -225,6 +237,7 @@ async function handleSowInvoicePaid(invoice: Stripe.Invoice) {
     deal.customers?.name ?? "Unknown",
     `${deal.deal_type} (${record?.invoice_number ?? invoice.id})`,
     amount,
+    monthlyNote,
   );
 }
 
