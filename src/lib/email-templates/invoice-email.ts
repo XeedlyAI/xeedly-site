@@ -8,6 +8,7 @@ type InvoiceEmailData = {
   serviceAmount: number; // cents
   comparableValue?: string;
   venmoHandle: string;
+  oneOff?: boolean; // one-off invoice: no project-kickoff or monthly-service copy
 };
 
 export function buildInvoiceEmailHtml(data: InvoiceEmailData): string {
@@ -19,6 +20,24 @@ export function buildInvoiceEmailHtml(data: InvoiceEmailData): string {
         <span style="font-size:13px;font-weight:600;color:#38b6ff;">${escapeHtml(data.comparableValue)}</span>
       </div>`
     : "";
+
+  const intro = data.oneOff
+    ? "Your invoice is attached. The details of the work are in the PDF."
+    : "Your invoice is attached and ready. We're excited to get started on your project.";
+
+  const closingBlock = data.oneOff
+    ? `<p style="font-size:14px;line-height:1.7;color:#334155;">
+      Questions at any time — just reply to this email.
+    </p>`
+    : `<p style="font-size:14px;line-height:1.7;color:#334155;">
+      Your full scope of work is detailed in the attached PDF.
+    </p>
+    <p style="font-size:14px;line-height:1.7;color:#334155;">
+      Monthly service of ${serviceDollars}/mo begins 30 days from the date your build payment is received.
+    </p>
+    <p style="font-size:14px;line-height:1.7;color:#334155;margin-top:20px;font-style:italic;">
+      We don't build and disappear. Questions at any time — just reply to this email.
+    </p>`;
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -38,7 +57,7 @@ export function buildInvoiceEmailHtml(data: InvoiceEmailData): string {
       Hi ${firstName},
     </p>
     <p style="font-size:15px;line-height:1.7;color:#334155;margin:0 0 12px;">
-      Your invoice is attached and ready. We're excited to get started on your project.
+      ${intro}
     </p>
 
     ${comparableBlock}
@@ -66,15 +85,7 @@ export function buildInvoiceEmailHtml(data: InvoiceEmailData): string {
       <div style="font-size:11px;color:#64748b;margin-top:8px;">Include invoice # ${escapeHtml(data.invoiceNumber)} in memo</div>
     </div>
 
-    <p style="font-size:14px;line-height:1.7;color:#334155;">
-      Your full scope of work is detailed in the attached PDF.
-    </p>
-    <p style="font-size:14px;line-height:1.7;color:#334155;">
-      Monthly service of ${serviceDollars}/mo begins 30 days from the date your build payment is received.
-    </p>
-    <p style="font-size:14px;line-height:1.7;color:#334155;margin-top:20px;font-style:italic;">
-      We don't build and disappear. Questions at any time — just reply to this email.
-    </p>
+    ${closingBlock}
     <p style="font-size:15px;font-weight:600;color:#0f172a;margin-top:20px;">— Shad</p>
     <p style="font-size:12px;color:#64748b;margin-top:2px;">XeedlyAI</p>
   </div>
@@ -97,6 +108,7 @@ export async function sendInvoiceEmail(
   invoiceNumber: string,
   emailHtml: string,
   pdfBuffer: Buffer,
+  subject?: string,
 ): Promise<boolean> {
   const apiKey = process.env.RESEND_API_KEY;
 
@@ -121,7 +133,9 @@ export async function sendInvoiceEmail(
         from: "XeedlyAI <billing@xeedly.com>",
         reply_to: "shad@xeedly.com",
         to,
-        subject: `Your XeedlyAI Invoice ${invoiceNumber} — Let's Build Something Great`,
+        subject:
+          subject ??
+          `Your XeedlyAI Invoice ${invoiceNumber} — Let's Build Something Great`,
         html: emailHtml,
         attachments: [
           {

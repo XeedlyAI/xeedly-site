@@ -310,9 +310,15 @@ The preview should visually match the PDF layout so the admin sees exactly what 
 7. Click "Send Invoice"
 8. Client receives branded email with PDF + payment link
 
+### Sending a One-Off Invoice (no monthly service)
+1. Go to `/admin/close` and pick **Custom Invoice**, then enter the amount
+2. The service-tier step is skipped; enter customer info
+3. Write the line items (description, quantity, unit price). The total billed is the sum of the lines
+4. Preview and send. The PDF and email carry no monthly-service or project-kickoff copy
+
 ### When Client Pays
 - Stripe webhook fires `invoice.paid`
-- Deal status updates automatically
+- The invoice record is marked `paid`; the deal moves to `in_progress` (or `completed` for a one-off invoice). Venmo payments do not flow back and are marked by hand
 - Build timer starts
 - Monthly service begins 30 days from payment date
 

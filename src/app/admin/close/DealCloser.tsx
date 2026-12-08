@@ -21,6 +21,7 @@ type BuildTier = {
   minTotal?: number;
   maxTotal?: number;
   includesPlatform?: boolean; // combo deal
+  oneOff?: boolean; // one-off invoice: no monthly service, free-form line items
 };
 
 const BUILD_TIERS: BuildTier[] = [
@@ -125,6 +126,16 @@ const BUILD_TIERS: BuildTier[] = [
     maxTotal: 50000,
     includesPlatform: true,
   },
+  {
+    id: "custom_invoice",
+    name: "Custom Invoice",
+    sub: "one-off · enter amount · no monthly service",
+    accent: "#38b6ff",
+    accentTint: "rgba(56,182,255,0.1)",
+    minTotal: 100,
+    maxTotal: 25000,
+    oneOff: true,
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -223,6 +234,9 @@ function defaultTerms(serviceAmount: string, splitPayment?: { dueNow: number; du
   return `Build fee is due upon receipt and triggers the start of your project. Monthly service fee of ${serviceAmount}/mo begins 30 days from the date build payment is received. A 6-month minimum commitment applies at promotional pricing, after which billing continues month-to-month with 30 days written notice to cancel. Client owns all code and site assets upon payment in full. Payment constitutes acceptance of this scope of work.`;
 }
 
+const ONE_OFF_TERMS =
+  "Payment is due upon receipt. Payment constitutes acceptance of the work described in this invoice. This is a one-time charge; no recurring service is included.";
+
 let _itemId = 0;
 function nextId(): string {
   return `item-${++_itemId}`;
@@ -316,6 +330,7 @@ export function DealCloser({
   );
 
   const isPlatformDeal = buildTier?.id === "platform_build" || buildTier?.id === "website_platform_combo";
+  const isOneOff = !!buildTier?.oneOff;
 
   // ------------------------------------------------------------------
   // Validation
@@ -331,6 +346,26 @@ export function DealCloser({
   // ------------------------------------------------------------------
   const initSow = useCallback(() => {
     if (sowInitialized) return;
+
+    if (isOneOff) {
+      // One-off invoice: a single free-form priced line, neutral terms, no
+      // monthly service and no comparable-value banner.
+      setLineItems(
+        withIds([
+          {
+            section: "build",
+            description: "",
+            quantity: 1,
+            unit_price: buildAmountCents,
+            amount: buildAmountCents,
+          },
+        ]),
+      );
+      setTerms(ONE_OFF_TERMS);
+      setComparableValue("");
+      setSowInitialized(true);
+      return;
+    }
 
     const serviceDollars = `$${(serviceTier.monthlyCents / 100).toLocaleString("en-US")}`;
     const isCombo = buildTier?.id === "website_platform_combo";
@@ -419,7 +454,7 @@ export function DealCloser({
       setTerms(defaultTerms(serviceDollars));
     }
     setSowInitialized(true);
-  }, [sowInitialized, fullServiceIncluded, buildAmountCents, buildTier, serviceTier, splitPayment, dueNowCents, dueAtDeliveryCents]);
+  }, [sowInitialized, isOneOff, fullServiceIncluded, buildAmountCents, buildTier, serviceTier, splitPayment, dueNowCents, dueAtDeliveryCents]);
 
   // ------------------------------------------------------------------
   // SOW line item management
@@ -464,6 +499,11 @@ export function DealCloser({
   // ------------------------------------------------------------------
   async function submitInvoice() {
     if (!buildTier || !resolvedBuildTotal) return;
+    // One-off invoices are billed from their line items, so the total is the
+    // sum of what is on the page, not the figure typed in step 1.
+    const oneOffTotal = lineItems
+      .filter((i) => i.section !== "service")
+      .reduce((sum, i) => sum + i.amount, 0);
     setSubmitting(true);
     setError(null);
 
@@ -479,11 +519,12 @@ export function DealCloser({
             phone: customer.phone.trim() || undefined,
           },
           build_tier: buildTier.id,
-          service_tier: serviceTier.key,
-          build_amount: buildAmountCents,
-          due_now_amount: splitPayment ? dueNowCents : undefined,
-          service_amount: serviceTier.monthlyCents,
-          full_service_included: fullServiceIncluded,
+          service_tier: isOneOff ? "none" : serviceTier.key,
+          build_amount: isOneOff ? oneOffTotal : buildAmountCents,
+          due_now_amount: splitPayment && !isOneOff ? dueNowCents : undefined,
+          service_amount: isOneOff ? 0 : serviceTier.monthlyCents,
+          full_service_included: isOneOff ? false : fullServiceIncluded,
+          one_off: isOneOff,
           line_items: lineItems.map(({ id: _id, ...rest }) => rest),
           comparable_value: comparableValue.trim() || undefined,
           terms,
@@ -530,6 +571,11 @@ export function DealCloser({
   const platformItems = lineItems.filter((i) => i.section === "platform");
   const serviceItems = lineItems.filter((i) => i.section === "service");
   const buildSubtotal = buildItems.reduce((s, i) => s + i.amount, 0) + platformItems.reduce((s, i) => s + i.amount, 0);
+  // A one-off invoice needs a positive total and a description on every priced line.
+  const oneOffSowInvalid =
+    isOneOff &&
+    (buildSubtotal <= 0 ||
+      buildItems.some((i) => i.amount > 0 && !i.description.trim()));
 
   // ------------------------------------------------------------------
   // Render
@@ -570,6 +616,7 @@ export function DealCloser({
                       type="button"
                       onClick={() => {
                         setBuildTier(t);
+                        if (t.oneOff) setSplitPayment(false);
                         setSowInitialized(false);
                       }}
                       className="relative rounded-xl p-4 text-left transition-all"
@@ -605,7 +652,14 @@ export function DealCloser({
                 </motion.div>
               )}
 
+              {isOneOff && (
+                <div className="mt-3 font-mono text-[10px] text-[#64748b] px-1">
+                  One-off invoice: no monthly service. You write the line items in the scope step; the total billed is the sum of those lines.
+                </div>
+              )}
+
               {/* Full Service Toggle */}
+              {!isOneOff && (<>
               <div className="mt-6">
                 <button
                   type="button"
@@ -712,11 +766,12 @@ export function DealCloser({
                   </motion.div>
                 )}
               </div>
+              </>)}
 
               <StepButton
-                onClick={() => setStep(2)}
+                onClick={() => setStep(isOneOff ? 3 : 2)}
                 disabled={!canProceedStep1}
-                label="Next: service tier →"
+                label={isOneOff ? "Next: customer info →" : "Next: service tier →"}
               />
             </Step>
           )}
@@ -811,7 +866,7 @@ export function DealCloser({
                 />
               </div>
               <div className="flex gap-3 mt-6">
-                <BackButton onClick={() => setStep(2)} />
+                <BackButton onClick={() => setStep(isOneOff ? 1 : 2)} />
                 <StepButton
                   onClick={() => {
                     initSow();
@@ -833,9 +888,9 @@ export function DealCloser({
               <SectionLabel n={4} label="Scope of Work" />
 
               {/* Site build items */}
-              {buildItems.length > 0 && (
+              {(buildItems.length > 0 || isOneOff) && (
                 <SowSection
-                  title="Site Build Deliverables"
+                  title={isOneOff ? "Invoice Line Items" : "Site Build Deliverables"}
                   items={buildItems}
                   onUpdate={updateLineItem}
                   onRemove={removeLineItem}
@@ -854,24 +909,34 @@ export function DealCloser({
                 />
               )}
 
-              {/* Service items */}
-              <SowSection
-                title="Ongoing Service Deliverables — Site + Platform"
-                items={serviceItems}
-                onUpdate={updateLineItem}
-                onRemove={removeLineItem}
-                onAdd={() => addLineItem("service")}
-              />
+              {/* Service items + comparable value (not on one-off invoices) */}
+              {!isOneOff && (
+                <>
+                  <SowSection
+                    title="Ongoing Service Deliverables — Site + Platform"
+                    items={serviceItems}
+                    onUpdate={updateLineItem}
+                    onRemove={removeLineItem}
+                    onAdd={() => addLineItem("service")}
+                  />
 
-              {/* Comparable value */}
-              <div className="mt-6">
-                <InputField
-                  label="Comparable Value Statement (optional)"
-                  value={comparableValue}
-                  onChange={setComparableValue}
-                  placeholder="Comparable to $3,500/mo elsewhere"
-                />
-              </div>
+                  <div className="mt-6">
+                    <InputField
+                      label="Comparable Value Statement (optional)"
+                      value={comparableValue}
+                      onChange={setComparableValue}
+                      placeholder="Comparable to $3,500/mo elsewhere"
+                    />
+                  </div>
+                </>
+              )}
+
+              {isOneOff && (
+                <div className="mt-3 font-mono text-[10px] px-1" style={{ color: oneOffSowInvalid ? "#f59e0b" : "#64748b" }}>
+                  Invoice total: {fmtCents(buildSubtotal) || "$0.00"}
+                  {oneOffSowInvalid ? " · every priced line needs a description and the total must be above $0" : ""}
+                </div>
+              )}
 
               {/* Terms */}
               <div className="mt-4">
@@ -887,7 +952,7 @@ export function DealCloser({
                 <BackButton onClick={() => setStep(3)} />
                 <StepButton
                   onClick={() => setStep(5)}
-                  disabled={lineItems.length === 0}
+                  disabled={lineItems.length === 0 || oneOffSowInvalid}
                   label="Next: preview invoice →"
                   flex
                 />
@@ -966,7 +1031,7 @@ export function DealCloser({
                     <>
                       <div className="flex bg-[#f8fafc]/5 px-3 py-1.5 border-b border-white/5">
                         <span className="font-mono text-[8px] font-bold text-[#38b6ff] uppercase tracking-[0.1em]">
-                          {platformItems.length > 0 ? "Site Build Deliverables" : "Build Deliverables"}
+                          {isOneOff ? "Services" : platformItems.length > 0 ? "Site Build Deliverables" : "Build Deliverables"}
                         </span>
                       </div>
                       {buildItems.map((item, i) => (
@@ -1007,7 +1072,7 @@ export function DealCloser({
 
                   {/* Build total */}
                   <div className="flex px-3 py-2 border-t border-white/10">
-                    <div className="flex-1 text-[10px] font-semibold text-[#94a3b8]">Build Total</div>
+                    <div className="flex-1 text-[10px] font-semibold text-[#94a3b8]">{isOneOff ? "Subtotal" : "Build Total"}</div>
                     <div className="w-20 font-mono text-[10px] font-bold text-white text-right">{fmtCents(buildSubtotal)}</div>
                   </div>
 
@@ -1038,10 +1103,12 @@ export function DealCloser({
                   )}
 
                   {/* Monthly service note */}
-                  <div className="flex px-3 py-2.5 border-t border-white/5">
-                    <div className="flex-1 text-[10px] text-[#94a3b8]">Monthly service (begins 30 days after first payment)</div>
-                    <div className="w-20 font-mono text-[10px] font-semibold text-[#38b6ff] text-right">{fmtCents(serviceTier.monthlyCents)}/mo</div>
-                  </div>
+                  {!isOneOff && (
+                    <div className="flex px-3 py-2.5 border-t border-white/5">
+                      <div className="flex-1 text-[10px] text-[#94a3b8]">Monthly service (begins 30 days after first payment)</div>
+                      <div className="w-20 font-mono text-[10px] font-semibold text-[#38b6ff] text-right">{fmtCents(serviceTier.monthlyCents)}/mo</div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Service deliverables — listed as included scope, not priced line items */}
@@ -1080,11 +1147,13 @@ export function DealCloser({
                 </div>
 
                 {/* Partnership */}
-                <div className="px-6 py-4 border-t border-white/5 text-center">
-                  <div className="text-[10px] italic text-[#94a3b8] leading-[1.6]">
-                    We don&apos;t deliver a website and disappear. Your site is a living system — we build it, grow it, and never stop. You own the code. Always.
+                {!isOneOff && (
+                  <div className="px-6 py-4 border-t border-white/5 text-center">
+                    <div className="text-[10px] italic text-[#94a3b8] leading-[1.6]">
+                      We don&apos;t deliver a website and disappear. Your site is a living system — we build it, grow it, and never stop. You own the code. Always.
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
 
               {error && (

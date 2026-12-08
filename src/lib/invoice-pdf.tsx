@@ -332,7 +332,8 @@ export type InvoiceData = {
   buildTotal: number; // cents
   dueNow?: number; // cents — if split payment
   dueAtDelivery?: number; // cents — remainder due later
-  serviceMonthly: number; // cents
+  serviceMonthly: number; // cents — 0 on a one-off invoice
+  oneOff?: boolean; // one-off invoice: neutral labels, no monthly or partnership copy
   terms: string;
   stripeInvoiceUrl: string;
   venmoHandle: string;
@@ -428,7 +429,7 @@ function InvoiceDocument({ data }: { data: InvoiceData }) {
           <>
             <View style={s.sectionRow}>
               <Text style={s.sectionRowText}>
-                {hasPlatform ? "Site Build Deliverables" : "Build Deliverables"}
+                {data.oneOff ? "Services" : hasPlatform ? "Site Build Deliverables" : "Build Deliverables"}
               </Text>
             </View>
             {buildItems.map((item, i) => {
@@ -492,7 +493,7 @@ function InvoiceDocument({ data }: { data: InvoiceData }) {
         {/* Build total */}
         <View style={s.subtotalRow}>
           <Text style={[s.cellText, s.colDesc, { fontWeight: 600 }]}>
-            Build Total
+            {data.oneOff ? "Subtotal" : "Build Total"}
           </Text>
           <Text style={[s.cellMono, s.colQty]} />
           <Text style={[s.cellMono, s.colUnit]} />
@@ -535,15 +536,17 @@ function InvoiceDocument({ data }: { data: InvoiceData }) {
           </View>
         )}
 
-        {/* Monthly service note */}
-        <View style={{ flexDirection: "row", paddingVertical: 6, paddingHorizontal: 8, marginTop: 4 }}>
-          <Text style={{ fontSize: 8, color: C.gray500, flex: 1 }}>
-            Monthly service (begins 30 days after first payment)
-          </Text>
-          <Text style={{ fontFamily: "JetBrains Mono", fontSize: 8, fontWeight: 700, color: C.accent }}>
-            {formatCents(data.serviceMonthly)}/mo
-          </Text>
-        </View>
+        {/* Monthly service note (omitted when there is no monthly service) */}
+        {data.serviceMonthly > 0 && (
+          <View style={{ flexDirection: "row", paddingVertical: 6, paddingHorizontal: 8, marginTop: 4 }}>
+            <Text style={{ fontSize: 8, color: C.gray500, flex: 1 }}>
+              Monthly service (begins 30 days after first payment)
+            </Text>
+            <Text style={{ fontFamily: "JetBrains Mono", fontSize: 8, fontWeight: 700, color: C.accent }}>
+              {formatCents(data.serviceMonthly)}/mo
+            </Text>
+          </View>
+        )}
 
         {/* Service deliverables — checklist, not priced table rows */}
         {serviceItems.length > 0 && (
@@ -598,13 +601,15 @@ function InvoiceDocument({ data }: { data: InvoiceData }) {
         <Text style={s.termsBody}>{data.terms}</Text>
 
         {/* PARTNERSHIP STATEMENT */}
-        <View style={s.partnership}>
-          <Text style={s.partnershipText}>
-            We don&apos;t deliver a website and disappear. Your site is a living
-            system — we build it, grow it, and never stop. You own the code.
-            Always.
-          </Text>
-        </View>
+        {!data.oneOff && (
+          <View style={s.partnership}>
+            <Text style={s.partnershipText}>
+              We don&apos;t deliver a website and disappear. Your site is a living
+              system — we build it, grow it, and never stop. You own the code.
+              Always.
+            </Text>
+          </View>
+        )}
 
         {/* FOOTER */}
         <View style={s.footer} fixed>

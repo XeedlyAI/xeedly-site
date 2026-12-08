@@ -167,6 +167,7 @@ export async function createStripeInvoiceWithSOW(
   }>,
   memo: string,
   dueDate?: Date,
+  metadata?: Record<string, string>,
 ): Promise<{ stripe_invoice_id: string; hosted_invoice_url: string }> {
   const client = getStripe();
 
@@ -179,7 +180,8 @@ export async function createStripeInvoiceWithSOW(
       : undefined,
     footer:
       "Questions? Reply to this email or contact shad@xeedly.com",
-    metadata: { source: "invoice_system" },
+    // deal_id / invoice_number let the webhook mark the invoice and deal paid.
+    metadata: { ...(metadata ?? {}), source: "invoice_system" },
     payment_settings: {
       payment_method_types: ["card"],
     },
